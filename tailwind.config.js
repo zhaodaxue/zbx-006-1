@@ -81,11 +81,32 @@ export default {
           "0%": { opacity: "0", transform: "translateY(12px)" },
           "100%": { opacity: "1", transform: "translateY(0)" },
         },
+        fadeIn: {
+          "0%": { opacity: "0" },
+          "100%": { opacity: "1" },
+        },
+        slideInRight: {
+          "0%": { opacity: "0", transform: "translateX(40px)" },
+          "100%": { opacity: "1", transform: "translateX(0)" },
+        },
+        "warn-pulse": {
+          "0%, 100%": {
+            filter: "drop-shadow(0 0 4px rgba(255,140,26,0.5)",
+            strokeWidth: "2px",
+          },
+          "50%": {
+            filter: "drop-shadow(0 0 14px rgba(255,255,255,0.9)",
+            strokeWidth: "3.5px",
+          },
+        },
       },
       animation: {
         "alert-scroll": "alert-scroll 25s linear infinite",
         "pulse-soft": "pulse-soft 2.2s ease-in-out infinite",
         fadeInUp: "fadeInUp 0.5s ease-out both",
+        fadeIn: "fadeIn 0.25s ease-out both",
+        slideInRight: "slideInRight 0.35s cubic-bezier(0.4, 0, 0.2, 1) both",
+        "warn-pulse": "warn-pulse 0.5s ease-in-out",
       },
     },
   },

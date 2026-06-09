@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useCallback, useMemo, useRef, useState } from "react";
 import {
   Activity,
   Moon,
@@ -6,13 +6,17 @@ import {
   AlertOctagon,
   BarChart3,
   Lamp,
+  AlertTriangle,
 } from "lucide-react";
 
 import CSVUploader from "./visualization/CSVUploader";
 import WarningBanner from "./visualization/WarningBanner";
 import MetricCard from "./visualization/MetricCard";
-import HeatmapMatrixComp from "./visualization/HeatmapMatrix";
+import HeatmapMatrixComp, {
+  type HeatmapMatrixHandle,
+} from "./visualization/HeatmapMatrix";
 import SelectionPanel from "./visualization/SelectionPanel";
+import DismissedWarningsPanel from "./visualization/DismissedWarningsPanel";
 
 import type {
   FaultRecord,
@@ -20,25 +24,44 @@ import type {
   SelectionRange,
   SelectionResult,
   WarningItem,
+  RoadType,
 } from "./data/types";
 import { ROAD_TYPES } from "./data/types";
 import { generateSampleRecords } from "./data/sampleData";
 
 import { aggregateByWeekHour, findMaxCount } from "./aggregation/timeMatrix";
 import { calcNightStats } from "./aggregation/nightStats";
-import { calcRepairStats, OVERLONG_THRESHOLD_HOURS } from "./aggregation/repairTime";
+import {
+  calcRepairStats,
+  OVERLONG_THRESHOLD_HOURS,
+} from "./aggregation/repairTime";
 import { detectWarnings } from "./aggregation/warnings";
-import { filterBySelection } from "./aggregation/selection";
+import {
+  filterBySelection,
+  findSmartSelection,
+} from "./aggregation/selection";
 
 const App: React.FC = () => {
   const [records, setRecords] = useState<FaultRecord[] | null>(null);
   const [warningsDismissed, setWarningsDismissed] = useState(false);
   const [selectionRange, setSelectionRange] = useState<SelectionRange | null>(null);
+  const [activeWarning, setActiveWarning] = useState<WarningItem | null>(null);
+  const [showDismissedPanel, setShowDismissedPanel] = useState(false);
+
+  const heatmapRefs = useRef<
+    Record<RoadType, React.RefObject<HeatmapMatrixHandle>>
+  >({
+    主干道: React.createRef<HeatmapMatrixHandle>(),
+    背街: React.createRef<HeatmapMatrixHandle>(),
+    小区内部: React.createRef<HeatmapMatrixHandle>(),
+  });
 
   const handleRecordsLoaded = (r: FaultRecord[]) => {
     setRecords(r);
     setSelectionRange(null);
     setWarningsDismissed(false);
+    setActiveWarning(null);
+    setShowDismissedPanel(false);
   };
 
   const handleLoadSample = () => {
@@ -76,6 +99,45 @@ const App: React.FC = () => {
     };
   }, [records]);
 
+  const handleWarningClick = useCallback(
+    (warning: WarningItem) => {
+      if (!matrices) return;
+      setActiveWarning(warning);
+      const mat = matrices[warning.roadType];
+      const smart = findSmartSelection(
+        mat,
+        warning.roadType,
+        warning.dayOfWeek,
+        warning.hour,
+      );
+      if (smart) {
+        setSelectionRange(smart);
+      } else {
+        setSelectionRange(null);
+      }
+      const ref = heatmapRefs.current[warning.roadType];
+      if (ref?.current) {
+        setTimeout(() => {
+          ref.current?.scrollIntoView();
+        }, 60);
+      }
+    },
+    [matrices],
+  );
+
+  const handleManualSelection = useCallback(() => {
+    setActiveWarning(null);
+  }, []);
+
+  const handleRestoreBanner = useCallback(() => {
+    setWarningsDismissed(false);
+    setShowDismissedPanel(false);
+  }, []);
+
+  const handleDismissAll = useCallback(() => {
+    setWarningsDismissed(true);
+  }, []);
+
   const selectionResult: SelectionResult | null = useMemo(() => {
     if (!selectionRange || !matrices) return null;
     const mat = matrices[selectionRange.roadType];
@@ -83,18 +145,31 @@ const App: React.FC = () => {
   }, [selectionRange, matrices]);
 
   const showWarnings = warnings.length > 0 && !warningsDismissed;
+  const showDismissedEntry = warnings.length > 0 && warningsDismissed;
 
   return (
     <div className="relative min-h-screen w-full">
+      {showDismissedPanel && warnings.length > 0 && (
+        <DismissedWarningsPanel
+          warnings={warnings}
+          activeWarning={activeWarning}
+          onWarningClick={handleWarningClick}
+          onRestoreBanner={handleRestoreBanner}
+          onClose={() => setShowDismissedPanel(false)}
+        />
+      )}
+
       <div className="relative z-10">
         {showWarnings && (
           <WarningBanner
             warnings={warnings}
-            onDismiss={() => setWarningsDismissed(true)}
+            activeWarning={activeWarning}
+            onWarningClick={handleWarningClick}
+            onDismiss={handleDismissAll}
           />
         )}
 
-        <header className="w-full border-b border-night-800/70 backdrop-blur-md bg-night-950/40">
+        <header className="w-full border-b border-night-800/70 backdrop-blur-md bg-night-950/40 sticky top-0 z-20">
           <div className="container py-4 md:py-5 flex items-center justify-between gap-4 flex-wrap">
             <div className="flex items-center gap-3 min-w-0">
               <div className="shrink-0 w-11 h-11 md:w-12 md:h-12 rounded-2xl bg-gradient-to-br from-amber-550 to-amber-450 text-night-950 flex items-center justify-center shadow-glow">
@@ -112,17 +187,34 @@ const App: React.FC = () => {
                 </p>
               </div>
             </div>
-            <div className="flex items-center gap-2 text-xs text-night-500">
-              <BarChart3 className="w-4 h-4" />
-              <span>
-                {records ? `已加载 ${records.length} 条工单` : "等待上传 CSV"}
-              </span>
+            <div className="flex items-center gap-2 text-xs text-night-500 flex-wrap">
+              {showDismissedEntry && (
+                <button
+                  onClick={() => setShowDismissedPanel(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-550/15 hover:bg-amber-550/25 text-amber-450 border border-amber-550/30 transition-all hover:-translate-y-0.5 font-medium"
+                  title="查看已忽略的高峰故障预警"
+                >
+                  <AlertTriangle className="w-3.5 h-3.5" />
+                  已忽略预警
+                  <span className="ml-0.5 px-1.5 py-0.5 rounded-full bg-amber-550/30 text-amber-400 text-[10px] font-bold">
+                    {warnings.length}
+                  </span>
+                </button>
+              )}
+              <div className="inline-flex items-center gap-1.5">
+                <BarChart3 className="w-4 h-4" />
+                <span>
+                  {records ? `已加载 ${records.length} 条工单` : "等待上传 CSV"}
+                </span>
+              </div>
               {records && (
                 <button
                   onClick={() => {
                     setRecords(null);
                     setSelectionRange(null);
                     setWarningsDismissed(false);
+                    setActiveWarning(null);
+                    setShowDismissedPanel(false);
                   }}
                   className="ml-2 px-3 py-1.5 rounded-lg bg-night-800 hover:bg-night-700 text-night-500 hover:text-white transition-colors border border-night-700"
                 >
@@ -195,20 +287,29 @@ const App: React.FC = () => {
                     <h2 className="text-base md:text-lg font-bold text-white">
                       星期 × 小时故障热力矩阵
                     </h2>
+                    {activeWarning && (
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-550/15 text-amber-400 text-xs font-medium border border-amber-550/30 animate-pulse-soft">
+                        <AlertTriangle className="w-3 h-3" />
+                        预警下钻联动中 · 手动拖拽框选可取消
+                      </span>
+                    )}
                   </div>
                   <p className="text-xs text-night-500">
-                    按路段类型分别展示 · 鼠标拖拽框选高亮时段
+                    按路段类型分别展示 · 鼠标拖拽框选高亮时段 · 点击顶部预警自动下钻
                   </p>
                 </div>
                 <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
                   {ROAD_TYPES.map((roadType, idx) => (
                     <HeatmapMatrixComp
                       key={roadType}
+                      ref={heatmapRefs.current[roadType]}
                       matrix={matrices[roadType]}
                       roadType={roadType}
                       maxCount={maxCount}
                       activeSelection={selectionRange}
+                      activeWarning={activeWarning}
                       onSelectionChange={setSelectionRange}
+                      onManualSelection={handleManualSelection}
                       delayMs={idx * 80}
                     />
                   ))}
@@ -218,7 +319,10 @@ const App: React.FC = () => {
               <section>
                 <SelectionPanel
                   result={selectionResult}
-                  onClear={() => setSelectionRange(null)}
+                  onClear={() => {
+                    setSelectionRange(null);
+                    setActiveWarning(null);
+                  }}
                 />
               </section>
             </>
@@ -239,15 +343,22 @@ const App: React.FC = () => {
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 max-w-3xl mx-auto text-left">
                 {[
                   { t: "夜间窗口占比", d: "20:00 — 06:00 故障分布" },
-                  { t: "超长工单识别", d: `> ${OVERLONG_THRESHOLD_HOURS}h 自动标记` },
+                  {
+                    t: "超长工单识别",
+                    d: `> ${OVERLONG_THRESHOLD_HOURS}h 自动标记`,
+                  },
                   { t: "高亮时段导出", d: "框选 ≥ 3h 可导路灯编号" },
                 ].map((it, i) => (
                   <div
                     key={i}
                     className="rounded-xl border border-night-700/50 bg-night-950/40 p-4"
                   >
-                    <p className="text-sm font-bold text-lamp-warm mb-1">{it.t}</p>
-                    <p className="text-xs text-night-500 leading-relaxed">{it.d}</p>
+                    <p className="text-sm font-bold text-lamp-warm mb-1">
+                      {it.t}
+                    </p>
+                    <p className="text-xs text-night-500 leading-relaxed">
+                      {it.d}
+                    </p>
                   </div>
                 ))}
               </div>

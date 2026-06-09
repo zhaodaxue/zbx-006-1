@@ -1,5 +1,6 @@
 import type {
   HeatmapMatrix,
+  RoadType,
   SelectionRange,
   SelectionResult,
 } from "../data/types";
@@ -29,6 +30,71 @@ export function calcSelectionDuration(range: SelectionRange): number {
 
 export function isValidSelection(range: SelectionRange): boolean {
   return calcSelectionDuration(range) >= MIN_SELECTION_HOURS;
+}
+
+export function findSmartSelection(
+  matrix: HeatmapMatrix,
+  roadType: RoadType,
+  centerDay: number,
+  centerHour: number,
+  minHours: number = MIN_SELECTION_HOURS,
+  maxHours: number = 24,
+): SelectionRange | null {
+  const centerKey = centerDay * 24 + centerHour;
+  if (centerKey < 0 || centerKey > 167) return null;
+
+  const values: number[] = new Array(168).fill(0);
+  for (let d = 0; d < 7; d++) {
+    for (let h = 0; h < 24; h++) {
+      values[d * 24 + h] = matrix[d][h].faultCount;
+    }
+  }
+
+  const preSum: number[] = new Array(169).fill(0);
+  for (let i = 0; i < 168; i++) {
+    preSum[i + 1] = preSum[i] + values[i];
+  }
+
+  let bestS = -1;
+  let bestE = -1;
+  let bestSum = -1;
+  let bestLen = -1;
+
+  const maxW = Math.min(maxHours, 168);
+
+  for (let s = 0; s <= centerKey; s++) {
+    const minEForS = Math.max(centerKey, s + minHours - 1);
+    const maxEForS = Math.min(167, s + maxW - 1);
+    for (let e = minEForS; e <= maxEForS; e++) {
+      const windowLen = e - s + 1;
+      if (windowLen < minHours) continue;
+      const sum = preSum[e + 1] - preSum[s];
+      if (
+        sum > bestSum ||
+        (sum === bestSum && (bestLen === -1 || windowLen < bestLen))
+      ) {
+        bestSum = sum;
+        bestS = s;
+        bestE = e;
+        bestLen = windowLen;
+      }
+    }
+  }
+
+  if (bestS < 0 || bestE < 0) return null;
+
+  const startDay = Math.floor(bestS / 24);
+  const startHour = bestS % 24;
+  const endDay = Math.floor(bestE / 24);
+  const endHour = bestE % 24;
+
+  return {
+    startDay,
+    startHour,
+    endDay,
+    endHour,
+    roadType,
+  };
 }
 
 export function filterBySelection(
